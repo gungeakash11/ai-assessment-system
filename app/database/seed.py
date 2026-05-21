@@ -1,5 +1,18 @@
+"""
+seed.py
+-------
+One-time script to populate the question_bank table with curated interview questions
+and their pre-computed vector embeddings.
+
+Run from the project root:
+    python -m app.database.seed
+
+Requires DATABASE_URL to be set in the .env file.
+"""
+
 import os
 import asyncio
+import logging
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sentence_transformers import SentenceTransformer
 from app.database.models import QuestionBank, Base
@@ -7,7 +20,14 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://user:password@localhost:5432/assessment_db")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger(__name__)
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise EnvironmentError(
+        "DATABASE_URL is not set. Copy .env.example to .env and configure your database URL."
+    )
 
 # Seed questions data
 SEED_QUESTIONS = [
@@ -132,45 +152,53 @@ SEED_QUESTIONS = [
 ]
 
 async def main():
-    print("Loading SentenceTransformer model...")
+    logger.info("Loading SentenceTransformer embedding model (all-MiniLM-L6-v2)...")
     model = SentenceTransformer("all-MiniLM-L6-v2")
-    
-    print(f"Connecting to database at {DATABASE_URL}...")
-    engine = create_async_engine(DATABASE_URL, echo=True)
-    
+
+    logger.info("Connecting to database...")
+    engine = create_async_engine(DATABASE_URL, echo=False)
+
     AsyncSessionLocal = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
         expire_on_commit=False,
     )
-    
+
     async with AsyncSessionLocal() as session:
-        # Check if question bank already has questions
-        from sqlalchemy import select
-        q_count = await session.execute(select(QuestionBank))
-        existing_questions = q_count.scalars().all()
-        
-        if existing_questions:
-            print(f"Database already has {len(existing_questions)} questions. Skipping seeding.")
+        # Skip seeding if the question bank already has data
+        from sqlalchemy import select, func
+        count_result = await session.execute(select(func.count(QuestionBank.id)))
+        existing_count = count_result.scalar()
+
+        if existing_count and existing_count > 0:
+            logger.info("Question bank already has %d questions. Skipping seeding.", existing_count)
+            await engine.dispose()
             return
-            
-        print("Generating embeddings and seeding database...")
+
+        logger.info("Generating embeddings and seeding %d questions...", len(SEED_QUESTIONS))
         for q in SEED_QUESTIONS:
-            # Combine skill, difficulty, and question text to construct a descriptive embedding text
-            embed_text = f"Skill: {q['skill_tag']} | Difficulty: {q['difficulty']} | Question: {q['question_text']}"
+            # Build a descriptive text that captures skill + difficulty + question context for embedding
+            embed_text = (
+                f"Skill: {q['skill_tag']} | "
+                f"Difficulty: {q['difficulty']} | "
+                f"Question: {q['question_text']}"
+            )
             embedding = model.encode(embed_text).tolist()
-            
+
             qb = QuestionBank(
                 skill_tag=q["skill_tag"],
                 difficulty=q["difficulty"],
                 question_text=q["question_text"],
                 rubric=q["rubric"],
-                embedding=embedding
+                embedding=embedding,
             )
             session.add(qb)
-            
+
         await session.commit()
-        print("Database seeded successfully!")
+        logger.info("Database seeded successfully with %d questions.", len(SEED_QUESTIONS))
+
+    await engine.dispose()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

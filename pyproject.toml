@@ -1,7 +1,9 @@
 [project]
-name = "agent"
-version = "0.1.0"
-description = "Add your description here"
+name = "ai-assessment-system"
+version = "1.0.0"
+description = "Autonomous AI Technical Assessment System — adaptive AI-powered technical interviewing via FastAPI, LangGraph, Google Gemini, and pgvector"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+authors = [{ name = "Akash Gunge", email = "GUNGEAKASH11@gmail.com" }]
 dependencies = []
